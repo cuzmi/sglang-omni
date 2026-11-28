@@ -64,7 +64,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="0.2.0" />
-    <meta name="docbuild:last-update" content="Nov 26, 2026"/>
+    <meta name="docbuild:last-update" content="Nov 28, 2026"/>
   
     
     <script src="../_static/searchtools.js"></script>
@@ -364,6 +364,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/reference_encode_service.html">Reference Encode Service</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/profiler.html">Request-level profiler</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/qwen3_asr_concurrency_profile.html">Qwen3-ASR High-Concurrency Benchmark and Bottleneck Profile</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../developer_reference/qwen3_asr_dflash_benchmarks.html">Qwen3-ASR DFlash Benchmarks</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/full_duplex_guide.html">Full-Duplex Guide</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/tts_bench.html">TTS benchmark runbook</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../developer_reference/tts_model_integration.html">TTS Model Integration</a></li>
@@ -741,7 +742,7 @@ python<span class="w"> </span>download_models.py<span class="w"> </span>--model<
 <h2>Known limitations<a class="headerlink" href="#known-limitations" title="Link to this heading">#</a></h2>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">/v1/audio/speech</span></code> output is non-streaming.</p></li>
-<li><p>With a draft, requests with <code class="docutils literal notranslate"><span class="pre">frequency_penalty</span></code>, <code class="docutils literal notranslate"><span class="pre">presence_penalty</span></code>, logprobs, or a non-greedy <code class="docutils literal notranslate"><span class="pre">min_p</span></code> or <code class="docutils literal notranslate"><span class="pre">seed</span></code> are rejected; on CUDA, DSpark and DFlash support <code class="docutils literal notranslate"><span class="pre">repetition_penalty</span></code>. Single-token requests (<code class="docutils literal notranslate"><span class="pre">max_tokens=1</span></code>) are exempt.</p></li>
+<li><p>With a draft, requests with <code class="docutils literal notranslate"><span class="pre">frequency_penalty</span></code>, <code class="docutils literal notranslate"><span class="pre">presence_penalty</span></code>, logprobs, or a non-greedy <code class="docutils literal notranslate"><span class="pre">min_p</span></code> are rejected. With speculative decoding enabled, sampled requests can use <code class="docutils literal notranslate"><span class="pre">seed</span></code> only with DSpark at TP=1 with static verification. On CUDA, DSpark and DFlash support <code class="docutils literal notranslate"><span class="pre">repetition_penalty</span></code>. Single-token requests (<code class="docutils literal notranslate"><span class="pre">max_tokens=1</span></code>) are exempt.</p></li>
 <li><p>DSpark uses static verification by default; <code class="docutils literal notranslate"><span class="pre">SGLANG_RAGGED_VERIFY_MODE=compact</span></code> (with <code class="docutils literal notranslate"><span class="pre">--thinker.engine.speculative_dspark_sps_table_path</span></code>) also rejects <code class="docutils literal notranslate"><span class="pre">length_penalty</span></code> and <code class="docutils literal notranslate"><span class="pre">repetition_penalty</span></code>.</p></li>
 <li><p>The limits shared by all omni models are in <a class="reference internal" href="../basic_usage/omni.html#known-limitations"><span class="std std-ref">Known Limitations</span></a>.</p></li>
 </ul>
@@ -846,7 +847,7 @@ By SGLang-Omni Team
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on Nov 26, 2026.
+  Last updated on Nov 28, 2026.
   <br/>
 </p>
   </div>
