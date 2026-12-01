@@ -37,15 +37,21 @@ def sample(
     scaled = scaled.masked_fill(scaled < cutoff, float("-inf"))
     if top_p < 1.0:
         sorted_logits, sorted_indices = torch.sort(scaled, descending=True, dim=-1)
-        sorted_probabilities = torch.softmax(sorted_logits, dim=-1)
-        removed = sorted_probabilities.cumsum(dim=-1) - sorted_probabilities > top_p
+        sorted_probabilities = torch.softmax(sorted_logits, dim=-1, dtype=logits.dtype)
+        removed = (
+            sorted_probabilities.cumsum(dim=-1, dtype=logits.dtype)
+            - sorted_probabilities
+            > top_p
+        )
         scaled = torch.full_like(scaled, float("-inf")).scatter(
             -1, sorted_indices, sorted_logits.masked_fill(removed, float("-inf"))
         )
     else:
         pass
     return torch.multinomial(
-        torch.softmax(scaled, dim=-1), num_samples=1, generator=generator
+        torch.softmax(scaled, dim=-1, dtype=logits.dtype),
+        num_samples=1,
+        generator=generator,
     )[..., 0]
 
 
