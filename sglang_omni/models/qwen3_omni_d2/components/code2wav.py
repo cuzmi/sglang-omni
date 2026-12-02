@@ -10,6 +10,7 @@ from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
 
 from sglang_omni.models.qwen3_omni_d2.components.decoder_graph import (
     DecoderGraph,
+    keep_recent_cache_tokens,
     reset_cache,
     static_cache,
 )
@@ -96,7 +97,14 @@ class Qwen3OmniD2Code2Wav:
     def reset(self) -> None:
         reset_cache(self.transformer.cache)
         self.frames = 0
+        self.dropped_frames = 0
         self.transformed: list[torch.Tensor] = []
+
+    def keep_recent_frames(self, kept_frames: int) -> None:
+        """Forget all but the newest kept_frames in the transformer; the convolution window is unaffected."""
+        used = self.frames - self.dropped_frames
+        keep_recent_cache_tokens(self.transformer.cache, 0, used, kept_frames)
+        self.dropped_frames += used - kept_frames
 
     def append(self, codes: torch.Tensor) -> torch.Tensor:
         """Return the new float waveform samples at 24 kHz for one [16] frame of codec IDs."""
@@ -107,7 +115,9 @@ class Qwen3OmniD2Code2Wav:
         ).mean(1)
         position_ids = torch.full((1, 1), self.frames, device=device)
         self.transformed.append(
-            self.transformer.replay(hidden_states, position_ids, self.frames).clone()
+            self.transformer.replay(
+                hidden_states, position_ids, self.frames - self.dropped_frames
+            ).clone()
         )
         self.transformed = self.transformed[-(LEFT_CONTEXT_FRAMES + 1) :]
         self.frames += 1

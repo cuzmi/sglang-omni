@@ -9,6 +9,7 @@ import torch.nn.functional as F
 from sglang_omni.models.qwen3_omni_d2.components.decoder_graph import (
     DecoderGraph,
     causal_cache_mask,
+    keep_recent_cache_tokens,
     reset_cache,
     restore_cache_prefix,
     snapshot_cache_prefix,
@@ -138,6 +139,16 @@ class Qwen3OmniD2Thinker:
             restore_cache_prefix(self.cache, self.prompt_cache)
         self.previous_token_id = model.pad_token_id
         self.generated_token_ids: list[int] = []
+        self.dropped_tokens = 0
+
+    def keep_recent_frames(self, frames: int, kept_frames: int) -> None:
+        """Forget all but the system prompt and the newest kept_frames of the frames decoded so far; positions keep counting."""
+        prompt_tokens = self.prompt_token_ids.shape[1]
+        used = prompt_tokens + THINKER_TOKENS_PER_FRAME * frames - self.dropped_tokens
+        kept = THINKER_TOKENS_PER_FRAME * kept_frames
+        # note (Ruilin): With a 27 s window, cutting the prompt let Mandarin replies drift into English.
+        keep_recent_cache_tokens(self.cache, prompt_tokens, used, kept)
+        self.dropped_tokens += used - prompt_tokens - kept
 
     def decode(
         self, audio_inputs: torch.Tensor, frames: int
@@ -160,7 +171,9 @@ class Qwen3OmniD2Thinker:
             device=model.device,
         )[:, None]
         last_hidden = self.graph.replay(
-            torch.cat((audio_inputs, text_embedding), dim=1), position_ids, cursor
+            torch.cat((audio_inputs, text_embedding), dim=1),
+            position_ids,
+            cursor - self.dropped_tokens,
         )
         return last_hidden[:, -1], self.graph.hooked_states[:, -1:]
 

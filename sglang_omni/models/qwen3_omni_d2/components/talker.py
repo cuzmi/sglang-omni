@@ -8,6 +8,7 @@ import torch
 from sglang_omni.models.qwen3_omni_d2.components.decoder_graph import (
     DecoderGraph,
     causal_cache_mask,
+    keep_recent_cache_tokens,
     reset_cache,
     restore_cache_prefix,
     snapshot_cache_prefix,
@@ -126,6 +127,13 @@ class Qwen3OmniD2Talker:
             restore_cache_prefix(self.graph.cache, self.speaker_cache)
         self.codes: torch.Tensor | None = None
         self.codec0_history: list[int] = []
+        self.dropped_tokens = 0
+
+    def keep_recent_frames(self, frames: int, kept_frames: int) -> None:
+        """Forget all but the speaker position and the newest kept_frames of the frames stepped so far."""
+        used = 1 + frames - self.dropped_tokens
+        keep_recent_cache_tokens(self.graph.cache, 1, used, kept_frames)
+        self.dropped_tokens += used - 1 - kept_frames
 
     def step(
         self,
@@ -155,7 +163,7 @@ class Qwen3OmniD2Talker:
         hidden_states = self.graph.replay(
             talker_input,
             torch.full((1, 1), sequence + 1, device=model.device),
-            sequence + 1,
+            sequence + 1 - self.dropped_tokens,
         )[:, -1]
         emits_audio = transition.emits_audio
         if token_id == model.response_token_id:

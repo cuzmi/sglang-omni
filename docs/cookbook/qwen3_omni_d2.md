@@ -48,7 +48,7 @@ python -m benchmarks.eval.benchmark_duplex \
 
 ## Reference comparison
 
-To reproduce a comparison, launch Omni with `--language=auto` so it uses the same prompt and decoding policy as the official runtime. Then stop the Omni server to release its GPU and run the official implementation on the same input, revision, seed and trailing silence. It needs its own Python 3.12 environment because it pins PyTorch 2.11 and Transformers 5.13. It writes the waveform and a JSON file of per-frame events next to it.
+To reproduce a comparison, launch Omni with `--language=auto --duplex.factory.kv_budget 2048` so it uses the same prompt, decoding policy and KV budget as the official runtime. Then stop the Omni server to release its GPU and run the official implementation on the same input, revision, seed and trailing silence. It needs its own Python 3.12 environment because it pins PyTorch 2.11 and Transformers 5.13. It writes the waveform and a JSON file of per-frame events next to it.
 
 ```bash
 git clone https://github.com/penguinfish1688/D2-dialogue-to-duplex.git
@@ -74,4 +74,15 @@ A second session on the same Mandarin-mode server replayed the user channel of t
 
 ## Session limits
 
-The stage owns one model and one fixed KV allocation. Closing or disconnecting releases the conversation for the next client. `--duplex.factory.kv_budget` defaults to 2,048 Thinker tokens, including the system prompt. Each frame takes three tokens, so the default holds 659 frames (about 53 s) in Mandarin mode and 674 frames with `--language=auto`. A full cache ends the session with `context_exhausted`. `--duplex.factory.seed` defaults to 1337 and resets when each session opens. The server selects the prompt at startup and the checkpoint supplies the voice. Its interruption decision is driven by incoming audio.
+The stage owns one model and one fixed KV allocation. Closing or disconnecting releases the conversation for the next client. `--duplex.factory.kv_budget` defaults to 6,912 Thinker tokens, including the system prompt. Each frame takes three tokens, so the default holds 2,281 frames (about 182 s) of history in Mandarin mode and 2,296 frames with `--language=auto`. `--duplex.factory.seed` defaults to 1337 and resets when each session opens. The server selects the prompt at startup and the checkpoint supplies the voice. Its interruption decision is driven by incoming audio.
+
+A conversation has no length limit. When the history is full, the stage forgets its oldest frames and keeps the system prompt and the newest half, at most 1,125 frames (90 s), the memory the release trained with. D2 cannot recall what it has forgotten and may answer a question about it with a guess. A smaller budget remembers less and makes every frame faster, because each frame attends over the whole allocation.
+
+On one H200, 10-minute recordings of one spoken question every 15 s, with synthetic voices and frames fed as fast as the stage took them, gave these results. A reply counts when it is the only reply to its question and contains the answer.
+
+| `kv_budget` | History after a cut / when full | English replies | Mandarin replies | Mean / p95 per frame |
+| ---: | --- | ---: | ---: | --- |
+| 6,912 (default) | 90 s / 183 s | 35 of 35 | 24 of 32 | 54 / 67 ms |
+| 2,048 | 27 s / 54 s | 35 of 35 | 19 of 32 | 37 / 51 ms |
+
+Before any cut, the Mandarin recording had 12 of its first 16 replies right. A 30-minute English recording at a budget of 2,048 had 105 of 105 right, and one of its 22,500 frames took longer than 80 ms. Keeping all ten minutes instead, with a budget of 24,576, took 112 ms per frame, and from about five minutes on replies repeated earlier answers or stopped.
