@@ -8,7 +8,6 @@ from contextlib import contextmanager
 import torch
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from sglang_omni.admission import ContextExhaustedError
 from sglang_omni.models.qwen3_omni_d2.components.mandarin import (
     MANDARIN_PROMPT,
     MandarinOpening,
@@ -100,14 +99,19 @@ class Qwen3OmniD2Runtime:
             torch.cuda.synchronize(self.device)
             self.sessions: tuple[Qwen3OmniD2Session, ...] = tuple(
                 Qwen3OmniD2Session(
-                    model, capacity_frames, prompt_token_ids, seed, opening
+                    model,
+                    capacity_frames,
+                    prompt_token_ids,
+                    seed,
+                    opening,
+                    history_frames=self.max_frames,
                 )
                 for _ in range(max_sessions)
             )
             torch.cuda.synchronize(self.device)
         logger.info(
-            f"Qwen3-Omni D2 ready: {self.max_frames} frames of {NATIVE_FRAME_MS} ms "
-            f"per conversation, language={language}, slots={max_sessions}"
+            f"Qwen3-Omni D2 ready: up to {self.max_frames} frames of {NATIVE_FRAME_MS} ms "
+            f"of history per conversation, language={language}, slots={max_sessions}"
         )
 
     def warm_up(self) -> None:
@@ -129,12 +133,7 @@ class Qwen3OmniD2Runtime:
             session.reset()
 
     def step(self, pcm16: bytes, *, slot: int = 0) -> Qwen3OmniD2Frame:
-        """Advance one 80 ms frame; the fixed Thinker cache bounds the conversation length."""
+        """Advance one 80 ms frame; a full Thinker cache forgets its oldest history and the conversation goes on."""
         session = self.sessions[slot]
-        if session.frames >= self.max_frames:
-            raise ContextExhaustedError(
-                f"{ContextExhaustedError.CODE}: D2 session reached its fixed context limit"
-            )
-        else:
-            with inference_scope(self.device), torch.cuda.stream(session.stream):
-                return session.step(pcm16)
+        with inference_scope(self.device), torch.cuda.stream(session.stream):
+            return session.step(pcm16)

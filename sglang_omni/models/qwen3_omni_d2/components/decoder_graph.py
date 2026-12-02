@@ -45,6 +45,23 @@ def restore_cache_prefix(
     set_cache_cursor(cache, tokens)
 
 
+def keep_recent_cache_tokens(
+    cache: Cache, prefix_tokens: int, used_tokens: int, kept_tokens: int
+) -> None:
+    """Forget the oldest history: the first prefix_tokens and the newest kept_tokens of used_tokens stay.
+
+    The kept tokens move down to follow the prefix. They must come from the newer half, so the move never overlaps its source.
+    """
+    source = used_tokens - kept_tokens
+    assert prefix_tokens + kept_tokens <= source
+    for layer in cache.layers:
+        for states in (layer.keys, layer.values):
+            states[..., prefix_tokens : prefix_tokens + kept_tokens, :].copy_(
+                states[..., source:used_tokens, :]
+            )
+    set_cache_cursor(cache, prefix_tokens + kept_tokens)
+
+
 def causal_cache_mask(
     cursor: int, query_tokens: int, capacity_tokens: int, device: torch.device
 ) -> torch.Tensor:

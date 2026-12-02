@@ -3,6 +3,7 @@
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -16,6 +17,7 @@ from transformers.models.qwen3_omni_moe.modeling_qwen3_omni_moe import (
 from sglang_omni.models.qwen3_omni_d2.components.decoder_graph import (
     DecoderGraph,
     causal_cache_mask,
+    keep_recent_cache_tokens,
     reset_cache,
     restore_cache_prefix,
     snapshot_cache_prefix,
@@ -92,6 +94,95 @@ def test_replays_at_advancing_cursors_match_eager_chunks() -> None:
             ).last_hidden_state
         torch.testing.assert_close(graph_output, eager_output, rtol=1e-2, atol=1e-2)
         torch.testing.assert_close(graph_layer, hooked[-1], rtol=1e-2, atol=1e-2)
+
+
+def test_keeping_recent_tokens_moves_them_behind_the_prefix() -> None:
+    layers = [
+        SimpleNamespace(
+            keys=torch.arange(10.0).view(1, 1, 10, 1) + offset,
+            values=torch.arange(10.0).view(1, 1, 10, 1) - offset,
+            cumulative_length=torch.tensor([9]),
+        )
+        for offset in (0.0, 100.0)
+    ]
+    keep_recent_cache_tokens(
+        SimpleNamespace(layers=layers), prefix_tokens=2, used_tokens=9, kept_tokens=3
+    )
+    for layer, offset in zip(layers, (0.0, 100.0), strict=True):
+        kept = torch.tensor([0.0, 1.0, 6.0, 7.0, 8.0])
+        assert layer.keys[0, 0, :5, 0].tolist() == (kept + offset).tolist()
+        assert layer.values[0, 0, :5, 0].tolist() == (kept - offset).tolist()
+        assert layer.cumulative_length.item() == 5
+
+
+@pytest.mark.accelerator
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs")
+@torch.no_grad()
+def test_a_replay_after_forgetting_old_chunks_attends_only_to_the_kept_history() -> (
+    None
+):
+    """Positions keep counting while the cache cursor moves back, so a replay must match a full history with the forgotten tokens masked."""
+    torch.manual_seed(0)
+    decoder = tiny_decoder()
+    prefix_tokens = 2
+    kept_tokens = QUERY_TOKENS * 2
+    used_tokens = prefix_tokens + QUERY_TOKENS * CHUNKS
+    full_capacity = used_tokens + QUERY_TOKENS
+    captured_cache = static_cache(decoder, used_tokens)
+    full_cache = static_cache(decoder, full_capacity)
+    prefix = torch.randn(1, prefix_tokens, 64, device="cuda", dtype=torch.bfloat16)
+    for cache in (captured_cache, full_cache):
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            decoder(
+                inputs_embeds=prefix,
+                attention_mask=causal_cache_mask(
+                    0, prefix_tokens, cache.layers[0].max_cache_len, prefix.device
+                ),
+                position_ids=torch.arange(prefix_tokens, device="cuda").expand(
+                    4, 1, -1
+                ),
+                past_key_values=cache,
+                use_cache=True,
+            )
+    captured = DecoderGraph(
+        decoder, captured_cache, (4, 1, QUERY_TOKENS), capture_cursor=prefix_tokens
+    )
+
+    def full_history(
+        inputs: torch.Tensor, positions: torch.Tensor, mask: torch.Tensor
+    ) -> torch.Tensor:
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            return decoder(
+                inputs_embeds=inputs,
+                attention_mask=mask,
+                position_ids=positions,
+                past_key_values=full_cache,
+                use_cache=True,
+            ).last_hidden_state
+
+    for chunk in range(CHUNKS + 1):
+        token_order = prefix_tokens + chunk * QUERY_TOKENS
+        inputs = torch.randn(1, QUERY_TOKENS, 64, device="cuda", dtype=torch.bfloat16)
+        positions = torch.arange(
+            token_order, token_order + QUERY_TOKENS, device="cuda"
+        ).expand(4, 1, -1)
+        mask = causal_cache_mask(token_order, QUERY_TOKENS, full_capacity, "cuda")
+        if chunk < CHUNKS:
+            captured.replay(inputs, positions, token_order)
+            full_history(inputs, positions, mask)
+        else:
+            keep_recent_cache_tokens(
+                captured_cache, prefix_tokens, used_tokens, kept_tokens
+            )
+            actual = captured.replay(inputs, positions, prefix_tokens + kept_tokens)
+            forgotten = slice(prefix_tokens, used_tokens - kept_tokens)
+            remembering = full_history(inputs, positions, mask).clone()
+            for layer in full_cache.layers:
+                layer.cumulative_length.fill_(used_tokens)
+            mask[..., forgotten] = False
+            expected = full_history(inputs, positions, mask)
+            torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
+            assert not torch.allclose(actual, remembering, rtol=1e-2, atol=1e-2)
 
 
 @pytest.mark.accelerator

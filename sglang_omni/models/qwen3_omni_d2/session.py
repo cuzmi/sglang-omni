@@ -23,6 +23,8 @@ from sglang_omni.models.qwen3_omni_d2.components.thinker import (
 )
 
 PCM16_SCALE = 32768.0
+# The release trained on 90 s segments that each saw at most the 90 s before them.
+TRAINED_MEMORY_FRAMES = 1125
 
 
 class Qwen3OmniD2Frame(BaseModel):
@@ -46,9 +48,12 @@ class Qwen3OmniD2Session:
         prompt_token_ids: list[int],
         seed: int,
         opening: MandarinOpening | None,
+        history_frames: int,
     ) -> None:
         self.model = model
         self.seed = seed
+        self.history_frames = history_frames
+        self.kept_frames = min(TRAINED_MEMORY_FRAMES, history_frames // 2)
         # note (Ruilin): Concurrent replays changed outputs when sessions shared the default capture stream.
         self.stream = torch.cuda.Stream(device=model.device)
         self.generator: torch.Generator = torch.Generator(device=model.device)
@@ -87,6 +92,7 @@ class Qwen3OmniD2Session:
         self.talker.reset()
         self.code2wav.reset()
         self.frames = 0
+        self.cached_frames = 0
         self.turn = TurnState(
             is_responding=False, is_text_done=True, is_talker_responding=False
         )
@@ -96,6 +102,14 @@ class Qwen3OmniD2Session:
     def step(self, pcm16: bytes) -> Qwen3OmniD2Frame:
         """Advance one 80 ms frame of 16 kHz PCM16 and return its playback and text."""
         model = self.model
+        if self.cached_frames == self.history_frames:
+            # note (Ruilin): Keeping every frame made replies repeat and stop after about five minutes; training never showed the model more than 180 s.
+            self.thinker.keep_recent_frames(self.frames, self.kept_frames)
+            self.talker.keep_recent_frames(self.frames, self.kept_frames)
+            self.code2wav.keep_recent_frames(self.kept_frames)
+            self.cached_frames = self.kept_frames
+        else:
+            pass
         environment_encoder, self_encoder = self.audio_encoders
         waveform = torch.frombuffer(bytearray(pcm16), dtype=torch.int16).float()
         environment = environment_encoder.push(waveform / PCM16_SCALE)
@@ -136,4 +150,5 @@ class Qwen3OmniD2Session:
             is_interruption=token_id == model.interrupt_token_id,
         )
         self.frames += 1
+        self.cached_frames += 1
         return frame

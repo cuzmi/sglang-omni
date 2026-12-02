@@ -20,7 +20,8 @@ Qwen3OmniD2Language = Literal["zh", "auto"]
 
 
 class Qwen3OmniD2FactoryArgs(FactoryArgs):
-    kv_budget: int = Field(default=2048, ge=128)
+    # Holds the 180 s of history the release trained with: 90 s kept at each cut and 90 s more.
+    kv_budget: int = Field(default=6912, ge=128)
     seed: int = 1337
     max_sessions: int = Field(default=MAX_SESSIONS, ge=1)
 
